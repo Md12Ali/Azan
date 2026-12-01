@@ -133,7 +133,7 @@ object NearbyMosqueParsers {
 
     /** Overpass QL for mosques around a point. */
     fun overpassQuery(lat: Double, lon: Double, radiusM: Int): String =
-        "[out:json][timeout:20];(nwr[\"amenity\"=\"place_of_worship\"][\"religion\"=\"muslim\"](around:$radiusM,$lat,$lon);" +
+        "[out:json][timeout:15];(nwr[\"amenity\"=\"place_of_worship\"][\"religion\"=\"muslim\"](around:$radiusM,$lat,$lon);" +
             "nwr[\"building\"=\"mosque\"](around:$radiusM,$lat,$lon););out center tags 80;"
 
     private fun num(v: Any?): Double? = when (v) {

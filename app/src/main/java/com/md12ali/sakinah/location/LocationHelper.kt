@@ -54,6 +54,17 @@ class LocationHelper(private val context: Context) {
         return best ?: currentLocation()
     }
 
+    /** Most recent fix the phone already has (any provider, up to 6 h old) – instant, no waiting. */
+    @SuppressLint("MissingPermission")
+    fun lastKnown(maxAgeMs: Long = 6 * 60 * 60_000L): Location? {
+        if (!hasPermission()) return null
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        return listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .filter { System.currentTimeMillis() - it.time < maxAgeMs }
+            .maxByOrNull { it.time }
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun currentLocation(timeoutMs: Long = 12_000): Location? {
         if (!hasPermission()) return null

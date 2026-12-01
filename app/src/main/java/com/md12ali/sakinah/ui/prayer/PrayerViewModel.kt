@@ -196,31 +196,81 @@ class PrayerViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------------ nearby mosques (worldwide)
 
 
-    /** GPS → mosques around you (Mawaqit timetables + every mosque on OpenStreetMap), sorted by distance. */
-    fun findNearby(force: Boolean = false) = viewModelScope.launch {
+    private var nearbyJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * GPS → mosques around you (Mawaqit timetables + every mosque on OpenStreetMap), sorted by distance.
+     * Searches straight away from the last known position, shows mosques as each directory answers,
+     * then re-checks once a precise GPS fix arrives (only if you've actually moved).
+     */
+    fun findNearby(force: Boolean = false): kotlinx.coroutines.Job {
+        nearbyJob?.cancel()   // tapping refresh again restarts the search instead of stacking searches
+        return viewModelScope.launch { doFindNearby(force) }.also { nearbyJob = it }
+    }
+
+    private suspend fun doFindNearby(force: Boolean) {
         _nearby.update { it.copy(loading = true, error = null) }
-        val loc = if (c.location.hasPermission()) c.location.preciseLocation() else null
-        val lat = loc?.latitude ?: c.settings.current().lastLat ?: _state.value.place?.latitude
-        val lon = loc?.longitude ?: c.settings.current().lastLon ?: _state.value.place?.longitude
-        if (loc != null) c.settings.setLastFix(loc.latitude, loc.longitude)
-        if (lat == null || lon == null) {
-            _nearby.update { it.copy(loading = false, searched = true, error = "Turn on location so the app can find mosques near you.") }
-            return@launch
+        try {
+            val s = c.settings.current()
+            val hasPerm = c.location.hasPermission()
+            // 1) Instant start: phone's last known fix, else the last position the app saved.
+            val quick = if (hasPerm) runCatching { c.location.lastKnown() }.getOrNull() else null
+            var lat = quick?.latitude ?: s.lastLat
+            var lon = quick?.longitude ?: s.lastLon
+            var accuracy = quick?.takeIf { it.hasAccuracy() }?.accuracy?.toInt()
+            if (lat == null || lon == null) {
+                // Nothing known yet – wait (max ~20 s) for a real fix.
+                val fix = if (hasPerm) kotlinx.coroutines.withTimeoutOrNull(20_000) { c.location.preciseLocation(timeoutMs = 8_000) } else null
+                lat = fix?.latitude; lon = fix?.longitude; accuracy = fix?.takeIf { it.hasAccuracy() }?.accuracy?.toInt()
+                if (fix != null) c.settings.setLastFix(fix.latitude, fix.longitude)
+            }
+            if (lat == null || lon == null) {
+                _nearby.update { it.copy(loading = false, searched = true,
+                    error = if (hasPerm) "Couldn't get your location. Turn on Location (GPS) in quick settings, then tap refresh."
+                            else "Allow location so the app can find mosques near you.") }
+                return
+            }
+            search(lat, lon, accuracy, force)
+            _nearby.update { it.copy(loading = false) }
+
+            // 2) Refine with a precise fix in the background; search again only if you're >300 m away.
+            if (hasPerm) {
+                val precise = kotlinx.coroutines.withTimeoutOrNull(25_000) { c.location.preciseLocation(timeoutMs = 10_000) }
+                if (precise != null) {
+                    c.settings.setLastFix(precise.latitude, precise.longitude)
+                    val moved = com.md12ali.sakinah.core.location.Places.distanceKm(lat, lon, precise.latitude, precise.longitude)
+                    if (moved > 0.3) search(precise.latitude, precise.longitude, precise.takeIf { it.hasAccuracy() }?.accuracy?.toInt(), true)
+                    else _nearby.update { it.copy(accuracyM = precise.takeIf { p -> p.hasAccuracy() }?.accuracy?.toInt() ?: it.accuracyM) }
+                }
+            }
+        } finally {
+            _nearby.update { it.copy(loading = false, searched = true) }
         }
-        val list = runCatching { c.nearby.find(lat, lon, force, myMosques()) }.getOrDefault(emptyList())
+    }
+
+    private suspend fun search(lat: Double, lon: Double, accuracy: Int?, force: Boolean) {
+        _nearby.update { it.copy(latitude = lat, longitude = lon, accuracyM = accuracy) }
+        val list = try {
+            c.nearby.find(lat, lon, force, myMosques()) { partial ->
+                _nearby.update { it.copy(mosques = partial, searched = true) }
+                // Show the nearest mosque's times as soon as it appears, not after every directory has answered.
+                viewModelScope.launch { loadNearest(partial) }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
         _nearby.update {
-            it.copy(loading = false, searched = true, mosques = list, latitude = lat, longitude = lon,
-                accuracyM = loc?.takeIf { l -> l.hasAccuracy() }?.accuracy?.toInt(),
-                error = if (list.isEmpty()) "No mosques found nearby – check your internet connection and try again." else null)
+            it.copy(searched = true, mosques = list.ifEmpty { it.mosques },
+                error = if (list.isEmpty() && it.mosques.isEmpty())
+                    "No mosques found nearby – check your internet connection, then tap refresh. You can also add yours with Add from Google Maps." else null)
         }
-        loadNearest(list)
+        loadNearest(_nearby.value.mosques)
     }
 
     /** Picks the nearest mosque with its own timetable and loads today's times so people can see them at a glance. */
     private suspend fun loadNearest(list: List<NearbyMosque>) {
         val m = com.md12ali.sakinah.core.location.NearbyMosqueParsers.nearestWithTimetable(list)
         if (m == null) { _nearby.update { it.copy(nearest = null, nearestDay = null, nearestLoading = false) }; return }
-        if (_nearby.value.nearest?.id == m.id && _nearby.value.nearestDay != null) return
+        val cur = _nearby.value
+        if (cur.nearest?.id == m.id && (cur.nearestDay != null || cur.nearestLoading)) return
         _nearby.update { it.copy(nearest = m, nearestDay = null, nearestLoading = true) }
         val profile = c.nearby.toProfile(m, c.settings.current().gpsCountryCode)
         var day = runCatching { c.prayerRepository.mosqueDay(profile) }.getOrNull()

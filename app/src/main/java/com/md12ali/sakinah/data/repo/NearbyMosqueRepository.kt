@@ -13,8 +13,13 @@ import com.md12ali.sakinah.core.timetable.TimetableCsv
 import com.md12ali.sakinah.data.local.TimetableDao
 import com.md12ali.sakinah.data.local.TimetableDayEntity
 import com.md12ali.sakinah.data.remote.Http
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
 /**
@@ -31,49 +36,82 @@ class NearbyMosqueRepository(
 
     private var cache: Triple<Double, Double, List<NearbyMosque>>? = null
 
-    suspend fun find(lat: Double, lon: Double, force: Boolean = false, saved: List<NearbyMosque> = emptyList()): List<NearbyMosque> {
+    /**
+     * Searches every directory at once and never hangs: each source has its own time limit, and
+     * [onPartial] gets the merged list as soon as any source answers, so the screen fills in quickly.
+     */
+    suspend fun find(
+        lat: Double, lon: Double, force: Boolean = false, saved: List<NearbyMosque> = emptyList(),
+        onPartial: (List<NearbyMosque>) -> Unit = {}
+    ): List<NearbyMosque> {
         cache?.let { (cLat, cLon, list) ->
             if (!force && Places.distanceKm(lat, lon, cLat, cLon) < 0.5 && list.isNotEmpty()) return list
         }
-        val result = coroutineScope {
-            val mawaqit = async { searchMawaqit(lat, lon) }
-            val osm = async {
-                // Start very close; widen the circle only if few mosques are mapped nearby.
-                var r = searchOsm(lat, lon, 3_000)
-                if (r.size < 5) r = searchOsm(lat, lon, 10_000)
-                if (r.size < 3) r = searchOsm(lat, lon, 40_000)
-                r
+        val mine = saved.map { it.copy(distanceKm = Places.distanceKm(lat, lon, it.latitude, it.longitude)) }
+        val central = Places.mosques
+            .map { NearbyMosque("central_${it.id}", it.name, it.latitude, it.longitude, it.address, it.website, null,
+                distanceKm = Places.distanceKm(lat, lon, it.latitude, it.longitude), source = "uk-central") }
+            .filter { it.distanceKm <= 30 }
+
+        var mawaqit = emptyList<NearbyMosque>()
+        var google = emptyList<NearbyMosque>()
+        var osm = emptyList<NearbyMosque>()
+        val lock = Any()
+        // Priority when the same building appears twice: yours → UK central → Mawaqit (timetable) → Google → OSM.
+        fun merged(): List<NearbyMosque> = synchronized(lock) {
+            val first = NearbyMosqueParsers.merge(mawaqit.filter { it.distanceKm <= 80 }, google, mine + central)
+            NearbyMosqueParsers.merge(emptyList(), osm, first).take(80)
+        }
+        if (mine.isNotEmpty() || central.isNotEmpty()) onPartial(merged())
+
+        coroutineScope {
+            launch {
+                within(10_000) { searchMawaqit(lat, lon) }?.let { r -> synchronized(lock) { mawaqit = r }; onPartial(merged()) }
             }
-            val google = async {
-                runCatching { geo.searchMosquePois(lat, lon) }.getOrDefault(emptyList()).map { (name, ll, addr) ->
-                    NearbyMosque(
-                        id = "google_${"%.5f".format(ll.first)}_${"%.5f".format(ll.second)}", name = name,
-                        latitude = ll.first, longitude = ll.second, address = addr,
-                        distanceKm = Places.distanceKm(lat, lon, ll.first, ll.second), source = "google"
-                    )
+            launch {
+                // Android's Geocoder is a blocking call that can stall on some phones – it gets a hard limit.
+                within(12_000) { geo.searchMosquePois(lat, lon) }?.let { r ->
+                    synchronized(lock) {
+                        google = r.map { (name, ll, addr) ->
+                            NearbyMosque(
+                                id = "google_${"%.5f".format(ll.first)}_${"%.5f".format(ll.second)}", name = name,
+                                latitude = ll.first, longitude = ll.second, address = addr,
+                                distanceKm = Places.distanceKm(lat, lon, ll.first, ll.second), source = "google"
+                            )
+                        }
+                    }
+                    onPartial(merged())
                 }
             }
-            val mine = saved.map { it.copy(distanceKm = Places.distanceKm(lat, lon, it.latitude, it.longitude)) }
-            val central = Places.mosques
-                .map { NearbyMosque("central_${it.id}", it.name, it.latitude, it.longitude, it.address, it.website, null,
-                    distanceKm = Places.distanceKm(lat, lon, it.latitude, it.longitude), source = "uk-central") }
-                .filter { it.distanceKm <= 30 }
-            // Priority when the same building appears twice: yours → UK central → Mawaqit (timetable) → Google → OSM.
-            val first = NearbyMosqueParsers.merge(mawaqit.await().filter { it.distanceKm <= 80 }, google.await(), mine + central)
-            NearbyMosqueParsers.merge(emptyList(), osm.await(), first).take(80)
+            launch {
+                // Start close; widen once if few mosques are mapped nearby.
+                var r = within(18_000) { searchOsm(lat, lon, 5_000) }.orEmpty()
+                if (r.isNotEmpty()) { synchronized(lock) { osm = r }; onPartial(merged()) }
+                if (r.size < 3) {
+                    r = within(18_000) { searchOsm(lat, lon, 25_000) }.orEmpty()
+                    if (r.isNotEmpty()) { synchronized(lock) { osm = r }; onPartial(merged()) }
+                }
+            }
         }
+        val result = merged()
         if (result.isNotEmpty()) cache = Triple(lat, lon, result)
         return result
     }
 
+    /** Runs [block] off the main thread and gives up after [ms] even if the work inside is blocking. */
+    private suspend fun <T> within(ms: Long, block: suspend () -> T): T? {
+        val job = CoroutineScope(Dispatchers.IO + SupervisorJob()).async { runCatching { block() }.getOrNull() }
+        return withTimeoutOrNull(ms) { job.await() } ?: run { job.cancel(); null }
+    }
+
     private suspend fun searchMawaqit(lat: Double, lon: Double): List<NearbyMosque> =
-        Http.get("https://mawaqit.net/api/2.0/mosque/search?lat=$lat&lon=$lon", 12_000)
+        Http.get("https://mawaqit.net/api/2.0/mosque/search?lat=$lat&lon=$lon", 8_000)
             ?.let { NearbyMosqueParsers.parseMawaqitSearch(it, lat, lon) }.orEmpty()
 
     private suspend fun searchOsm(lat: Double, lon: Double, radiusM: Int): List<NearbyMosque> {
         val q = NearbyMosqueParsers.overpassQuery(lat, lon, radiusM)
         for (server in OVERPASS_SERVERS) {
-            val json = Http.postForm(server, "data", q) ?: continue
+            val json = Http.postForm(server, "data", q, timeoutMs = 8_000) ?: continue
             return NearbyMosqueParsers.parseOverpass(json, lat, lon)
         }
         return emptyList()

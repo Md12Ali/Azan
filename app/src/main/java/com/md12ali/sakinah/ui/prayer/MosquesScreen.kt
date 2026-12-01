@@ -134,6 +134,14 @@ fun MosquesScreen(vm: PrayerViewModel) {
             }
         }
 
+        if (ui.loading && ui.mosques.isNotEmpty()) item(key = "still_searching") {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Still searching for more mosques…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+            }
+        }
+
         ui.nearest?.let { n ->
             item(key = "nearest") {
                 NearestMosqueCard(
