@@ -33,7 +33,7 @@ import java.time.LocalDate
 object GooglePlaces {
     val key: String = com.md12ali.sakinah.BuildConfig.PLACES_API_KEY
     val enabled: Boolean get() = key.isNotBlank()
-    const val FIELDS = "places.id,places.displayName,places.formattedAddress,places.location,places.websiteUri"
+    const val FIELDS = "places.id,places.displayName,places.formattedAddress,places.location"
 }
 
 class NearbyMosqueRepository(

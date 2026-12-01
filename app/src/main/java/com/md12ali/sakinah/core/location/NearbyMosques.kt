@@ -200,7 +200,6 @@ object NearbyMosqueParsers {
             NearbyMosque(
                 id = "google_${m["id"] ?: "%.5f_%.5f".format(lat, lon)}", name = name, latitude = lat, longitude = lon,
                 address = (m["formattedAddress"] as? String)?.takeIf { it.isNotBlank() },
-                website = (m["websiteUri"] as? String)?.takeIf { it.isNotBlank() },
                 distanceKm = Places.distanceKm(fromLat, fromLon, lat, lon), source = "google"
             )
         }
