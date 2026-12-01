@@ -169,6 +169,7 @@ fun QiblaScreen(vm: PrayerViewModel) {
         Spacer(Modifier.height(4.dp))
         Text(
             when {
+                qibla == null && !fromGps && s.place == null -> "Allow location, or choose your city in Location"
                 qibla == null -> "Finding your location…"
                 !hasSensor -> "This phone has no compass – use the bearing below"
                 aligned -> "You are facing the Qibla"
