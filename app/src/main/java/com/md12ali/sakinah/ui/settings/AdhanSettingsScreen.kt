@@ -136,7 +136,7 @@ fun AdhanSettingsScreen(vm: PrayerViewModel) {
 
         SoftCard {
             CardTitle(Icons.Outlined.MusicNote, "Azan voice")
-            Text("The built-in Azan is used for all five prayers and works offline. You can choose a different voice if you like.",
+            Text("Tap a voice to choose it, then ▶ to listen. Every voice here works offline. You can also use your own recording.",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             SoundPicker("Fajr (calm)", s.settings.fajrSound, sounds, vm::setFajrSound) { AdhanPlaybackService.preview(context, Prayer.FAJR, it) }
             FilledTonalButton(onClick = { pickFor = "fajr"; picker.launch(arrayOf("audio/*")) }, shape = RoundedCornerShape(50)) {
@@ -246,9 +246,9 @@ private fun SoundPicker(label: String, current: String, options: List<String>, o
         IconButton(onClick = { onPreview(current) }) { Icon(Icons.Outlined.PlayArrow, "Preview", tint = MaterialTheme.colorScheme.primary) }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(selected = current.isBlank(), onClick = { onPick("") }, label = { Text("Automatic") }, shape = RoundedCornerShape(50))
+        FilterChip(selected = current.isBlank(), onClick = { onPick(""); onPreview("") }, label = { Text("Built-in Azan") }, shape = RoundedCornerShape(50))
         options.forEach { o ->
-            FilterChip(selected = o == current, onClick = { onPick(o) }, label = { Text(AdhanPlaybackService.label(context, o)) }, shape = RoundedCornerShape(50))
+            FilterChip(selected = o == current, onClick = { onPick(o); onPreview(o) }, label = { Text(AdhanPlaybackService.label(context, o)) }, shape = RoundedCornerShape(50))
         }
     }
 }

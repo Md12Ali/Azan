@@ -13,8 +13,11 @@ android {
         applicationId = "com.md12ali.sakinah"
         minSdk = 26          // java.time + adaptive icons + notification channels
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        // Optional Google Places key for the mosque finder (GitHub secret PLACES_API_KEY). Empty = free sources only.
+        val placesKey = (project.findProperty("PLACES_API_KEY") as String?) ?: System.getenv("PLACES_API_KEY") ?: ""
+        buildConfigField("String", "PLACES_API_KEY", "\"$placesKey\"")
     }
 
     // Fixed debug key (committed on purpose) so every GitHub build can be installed over the last one.
@@ -40,7 +43,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     // Keep audio uncompressed so AssetFileDescriptor works for MediaPlayer.
     androidResources { noCompress += listOf("mp3", "ogg", "m4a") }
 }

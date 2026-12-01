@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddLocationAlt
@@ -96,7 +97,7 @@ fun MosquesScreen(vm: PrayerViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Mosques near you", style = MaterialTheme.typography.headlineMedium)
-                    Text("Anywhere in the world · nearest first", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    Text("Anywhere in the world · within 5 miles · nearest first", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                 }
                 IconButton(onClick = {
                     launcher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
@@ -178,9 +179,32 @@ fun MosquesScreen(vm: PrayerViewModel) {
             }
         }
 
-        items(ui.mosques, key = { it.id }) { m ->
+        if (ui.mosques.isNotEmpty()) item(key = "count") {
+            val inside = ui.mosques.count { it.distanceKm <= com.md12ali.sakinah.core.location.NearbyMosqueParsers.FIVE_MILES_KM }
+            Text(
+                if (inside > 0) "$inside ${if (inside == 1) "mosque" else "mosques"} within 5 miles"
+                else "No mosques found within 5 miles – showing the nearest ones",
+                style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+            )
+        }
+
+        val today = java.time.LocalDate.now()
+        val method = s.settings.effectiveMethod
+        val madhab = s.settings.effectiveMadhab
+        itemsIndexed(ui.mosques, key = { _, m -> m.id }) { index, m ->
+            val calc = androidx.compose.runtime.remember(m.id, today, method, madhab) {
+                if (m.todayTimes.size >= 5) null else runCatching {
+                    val d = com.md12ali.sakinah.core.prayer.PrayerCalculator.calculate(
+                        today, m.latitude, m.longitude, java.time.ZoneId.systemDefault(),
+                        com.md12ali.sakinah.core.prayer.CalcParams(method, madhab))
+                    val f = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                    com.md12ali.sakinah.core.prayer.Prayer.adhanPrayers.mapNotNull { p -> d.begins[p]?.format(f) }
+                }.getOrNull()
+            }
             MosqueCard(
                 m = m,
+                closest = index == 0,
+                calcTimes = calc,
                 following = m.id == followingId,
                 onFollow = { vm.followMosque(m) },
                 onRemove = if (m.source == "mine") ({ vm.removeMyMosque(m); Unit }) else null,
@@ -192,7 +216,7 @@ fun MosquesScreen(vm: PrayerViewModel) {
         }
 
         if (ui.mosques.isNotEmpty()) item {
-            Text("Mosque data: Google Maps (via your phone), © OpenStreetMap contributors (ODbL) and Mawaqit. Timetables are the mosques' own.",
+            Text("Mosque data: Google Maps, © OpenStreetMap contributors (ODbL), Photon and Mawaqit. Gold mosques publish their own timetable; others show calculated times.",
                 style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = TextAlign.Center)
         }
@@ -304,7 +328,7 @@ private fun NearestMosqueCard(
 }
 
 @Composable
-private fun MosqueCard(m: NearbyMosque, following: Boolean, onFollow: () -> Unit, onRemove: (() -> Unit)?, onDirections: () -> Unit) {
+private fun MosqueCard(m: NearbyMosque, closest: Boolean, calcTimes: List<String>?, following: Boolean, onFollow: () -> Unit, onRemove: (() -> Unit)?, onDirections: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     SoftCard(selected = following) {
         Row(verticalAlignment = Alignment.Top) {
@@ -331,16 +355,23 @@ private fun MosqueCard(m: NearbyMosque, following: Boolean, onFollow: () -> Unit
                     }
                     if (following) Pill("Following", container = Gold, content = Color(0xFF2A2210))
                 }
+                if (closest) {
+                    Spacer(Modifier.height(4.dp))
+                    Pill("Closest to you", container = Gold, content = Color(0xFF2A2210))
+                }
             }
             if (following) Icon(Icons.Outlined.CheckCircle, null, tint = cs.primary)
         }
-        if (m.todayTimes.size >= 5) {
+        val times = if (m.todayTimes.size >= 5) m.todayTimes else calcTimes.orEmpty()
+        if (times.size >= 5) {
             Spacer(Modifier.height(10.dp))
-            val names = if (m.todayTimes.size == 6) listOf("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
+            if (m.todayTimes.size < 5) Text("Today's start times (calculated for this location)",
+                style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            val names = if (times.size == 6) listOf("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
                         else listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
             Row(Modifier.fillMaxWidth().background(cs.surfaceVariant, RoundedCornerShape(16.dp)).padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                names.zip(m.todayTimes).filter { it.first != "Sunrise" }.forEach { (n, t) ->
+                names.zip(times).filter { it.first != "Sunrise" }.forEach { (n, t) ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(n, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         Text(t, style = MaterialTheme.typography.titleSmall)
@@ -361,8 +392,9 @@ private fun MosqueCard(m: NearbyMosque, following: Boolean, onFollow: () -> Unit
     }
 }
 
-private fun distanceLabel(km: Double): String = when {
-    km < 1 -> "${(km * 1000).toInt()} m"
-    km < 10 -> "%.1f km".format(km)
-    else -> "%.0f km".format(km)
-} + " (%.1f mi)".format(km * 0.621371)
+private fun distanceLabel(km: Double): String {
+    val mi = km * 0.621371
+    val miles = if (mi < 10) "%.1f miles".format(mi) else "%.0f miles".format(mi)
+    val metric = if (km < 1) "${(km * 1000).toInt()} m" else "%.1f km".format(km)
+    return "$miles away ($metric)"
+}

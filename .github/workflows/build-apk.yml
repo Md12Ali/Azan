@@ -30,6 +30,8 @@ jobs:
         run: chmod +x gradlew && ./gradlew testDebugUnitTest --stacktrace
 
       - name: Build debug APK
+        env:
+          PLACES_API_KEY: ${{ secrets.PLACES_API_KEY }}
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Rename APK

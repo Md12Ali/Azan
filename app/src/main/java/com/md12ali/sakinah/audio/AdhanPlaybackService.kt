@@ -227,15 +227,22 @@ class AdhanPlaybackService : Service() {
             val builtIn = AdhanAudio.downloaded(context).map { it.second.absolutePath }
             val bundled = context.assets.list("adhan").orEmpty().filter(ok).map { "adhan/$it" }
             val chosen = userSoundsDir(context).listFiles().orEmpty().filter { ok(it.name.lowercase()) }.map { it.absolutePath }
-            return builtIn + chosen + bundled
+            // Voices shipped inside the app come first – they work offline from the first launch.
+            return bundled + builtIn + chosen
         }
 
         /** Friendly name for a sound path. */
         fun label(context: Context, path: String): String {
             if (path.isBlank() || path == AdhanAudio.BUILT_IN) return "Built-in Azan (default)"
             AdhanAudio.catalog.firstOrNull { AdhanAudio.fileFor(context, it).absolutePath == path }?.let { return it.title }
-            return File(path).name
+            BUNDLED_NAMES[path.substringAfterLast('/')]?.let { return it }
+            return File(path).nameWithoutExtension.replace('_', ' ')
         }
+
+        /** Friendly names for the voices bundled in assets/adhan/. */
+        private val BUNDLED_NAMES = mapOf(
+            "azan_classic.mp3" to "Classic Azan (full)"
+        )
 
         fun userSoundsDir(context: Context) = File(context.filesDir, "adhan").apply { mkdirs() }
 

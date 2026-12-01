@@ -67,7 +67,7 @@ class GeoHelper(private val context: Context) {
                 val res = withTimeoutOrNull(6_000) {
                     runCatching {
                         @Suppress("DEPRECATION")
-                        geocoder().getFromLocationName(term, 20, lat - dLat, lon - dLon, lat + dLat, lon + dLon)
+                        geocoder().getFromLocationName(term, 50, lat - dLat, lon - dLon, lat + dLat, lon + dLon)
                     }.getOrNull()
                 }.orEmpty()
                 res.filter { it.hasLatitude() && it.hasLongitude() }.forEach { a ->
@@ -79,6 +79,28 @@ class GeoHelper(private val context: Context) {
             }
             out.distinctBy { "${it.first.lowercase()}|${"%.3f".format(it.second.first)}|${"%.3f".format(it.second.second)}" }
         }
+
+    /**
+     * Headers for Google APIs. With an Android-restricted key Google checks the app's package name and
+     * signing-certificate SHA-1, so the key can't be reused outside this app.
+     */
+    fun googleHeaders(key: String): Map<String, String> {
+        val sha1 = runCatching {
+            val pm = context.packageManager
+            @Suppress("DEPRECATION")
+            val sig = if (android.os.Build.VERSION.SDK_INT >= 28)
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo?.apkContentsSigners?.firstOrNull()
+            else pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
+            sig?.toByteArray()?.let { java.security.MessageDigest.getInstance("SHA-1").digest(it) }
+                ?.joinToString("") { "%02X".format(it) }
+        }.getOrNull()
+        return buildMap {
+            put("X-Goog-Api-Key", key)
+            put("X-Android-Package", context.packageName)
+            sha1?.let { put("X-Android-Cert", it) }
+        }
+    }
 
     private fun Address.toCity(): City? {
         if (!hasLatitude() || !hasLongitude()) return null

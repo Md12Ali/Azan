@@ -80,3 +80,9 @@ ui/              Compose: Prayer dashboard (countdown ring), Mosque selector, Ad
 
 ## Get the APK without Android Studio
 Push this project to GitHub. The workflow in `.github/workflows/build-apk.yml` builds the app on GitHub's servers and publishes **Releases → Azan-N.apk**. Open that link on your phone, tap the APK and allow "Install unknown apps". If a build fails, the **Actions** tab shows the error log.
+
+## Mosque finder – optional Google Places key
+The Mosques tab lists every mosque within 5 miles (nearest first) from OpenStreetMap, Photon, Mawaqit and
+Google's data on the phone – no key needed. For even more complete Google results, add a **Places API (New)**
+key as the repository secret `PLACES_API_KEY` (Settings → Secrets and variables → Actions). In Google Cloud,
+restrict the key to *Android apps* (package `com.md12ali.sakinah` + your signing SHA-1) and to *Places API (New)*.

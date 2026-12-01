@@ -42,6 +42,23 @@ object Http {
         }.getOrNull()
     }
 
+    /** JSON POST with extra headers (Google Places API). */
+    suspend fun postJson(url: String, json: String, headers: Map<String, String>, timeoutMs: Int = 15_000): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; doOutput = true
+                    connectTimeout = timeoutMs; readTimeout = timeoutMs
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                }
+                try {
+                    conn.outputStream.use { it.write(json.toByteArray()) }
+                    if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else null
+                } finally { conn.disconnect() }
+            }.getOrNull()
+        }
+
     /** Follows redirects (e.g. maps.app.goo.gl short links) and returns every URL visited, last = final. */
     suspend fun redirectChain(url: String, maxHops: Int = 8): List<String> = withContext(Dispatchers.IO) {
         val chain = mutableListOf(url)
