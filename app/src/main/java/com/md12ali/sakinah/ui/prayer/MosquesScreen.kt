@@ -134,6 +134,24 @@ fun MosquesScreen(vm: PrayerViewModel) {
             }
         }
 
+        ui.nearest?.let { n ->
+            item(key = "nearest") {
+                NearestMosqueCard(
+                    m = n, day = ui.nearestDay, loading = ui.nearestLoading, now = s.now,
+                    following = n.id == followingId,
+                    onFollow = { vm.followMosque(n) },
+                    onDirections = {
+                        val uri = Uri.parse("geo:0,0?q=${n.latitude},${n.longitude}(${Uri.encode(n.name)})")
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    }
+                )
+            }
+            item(key = "all_header") {
+                Text("All mosques near you", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp))
+            }
+        }
+
         when {
             ui.loading && ui.mosques.isEmpty() -> item {
                 Column(Modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -198,6 +216,83 @@ private fun AddFromGoogleMapsDialog(onDismiss: () -> Unit, onAdd: (String) -> Un
         confirmButton = { androidx.compose.material3.TextButton(onClick = { onAdd(text); onDismiss() }, enabled = text.isNotBlank()) { Text("Add & use for Azan") } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/**
+ * "Nearest mosque" spotlight: the closest mosque whose own timetable is in the app,
+ * with today's begin + jamaat times and the next prayer highlighted.
+ */
+@Composable
+private fun NearestMosqueCard(
+    m: NearbyMosque, day: com.md12ali.sakinah.core.prayer.PrayerDay?, loading: Boolean,
+    now: java.time.ZonedDateTime, following: Boolean, onFollow: () -> Unit, onDirections: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val hm = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+    val next = day?.nextAfter(now, adhanOnly = true)
+    SoftCard(selected = true) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Outlined.Mosque, Gold, cs.primaryContainer, 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("NEAREST MOSQUE", style = MaterialTheme.typography.labelSmall, color = Gold, fontWeight = FontWeight.Bold)
+                Text(m.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(listOfNotNull(distanceLabel(m.distanceKm), m.address).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        when {
+            day != null -> {
+                next?.let { (p, t) ->
+                    val mins = java.time.Duration.between(now, t).toMinutes()
+                    val inText = if (mins >= 60) "${mins / 60} h ${mins % 60} min" else "$mins min"
+                    Text("Next: ${p.english} at ${t.format(hm)} · in $inText",
+                        style = MaterialTheme.typography.titleSmall, color = cs.primary)
+                    Spacer(Modifier.height(8.dp))
+                }
+                Column(Modifier.fillMaxWidth().background(cs.surfaceVariant, RoundedCornerShape(16.dp)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val hasJamaat = day.jamaat.isNotEmpty()
+                    Row(Modifier.fillMaxWidth()) {
+                        Text("Prayer", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Text("Begins", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
+                        if (hasJamaat) Text("Jamaat", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, textAlign = TextAlign.End)
+                    }
+                    com.md12ali.sakinah.core.prayer.Prayer.entries.forEach { p ->
+                        val begin = day.begins[p] ?: return@forEach
+                        val isNext = next?.first == p
+                        val color = if (isNext) cs.primary else cs.onSurface
+                        val weight = if (isNext) FontWeight.Bold else FontWeight.Normal
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(p.english, Modifier.weight(1f), color = color, fontWeight = weight)
+                            Text(begin.format(hm), Modifier.weight(1f), color = color, fontWeight = weight, textAlign = TextAlign.End)
+                            if (hasJamaat) Text(day.jamaat[p]?.format(hm) ?: "–", Modifier.weight(1f), color = color, fontWeight = weight, textAlign = TextAlign.End)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(day.sourceDetail, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            }
+            loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Loading this mosque's timetable…", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            else -> Text("Couldn't download this mosque's timetable right now – check your internet and tap refresh.",
+                style = MaterialTheme.typography.bodySmall, color = cs.error)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (following) Pill("Your Azan follows this mosque", container = Gold, content = Color(0xFF2A2210))
+            else Button(onClick = onFollow, shape = RoundedCornerShape(50)) {
+                Icon(Icons.Outlined.Schedule, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Use for Azan")
+            }
+            OutlinedButton(onClick = onDirections, shape = RoundedCornerShape(50)) {
+                Icon(Icons.Outlined.Directions, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Directions")
+            }
+        }
+    }
 }
 
 @Composable

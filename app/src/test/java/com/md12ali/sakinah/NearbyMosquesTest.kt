@@ -22,4 +22,12 @@ class NearbyMosquesTest {
   ok("Wrapped {data:[...]} also works", NearbyMosqueParsers.parseMawaqitSearch("{\"data\":$mw}", 51.5, -0.06).size == 1)
   ok("Garbage -> empty", NearbyMosqueParsers.parseOverpass("<html>busy</html>", 0.0, 0.0).isEmpty())
 }
+ @org.junit.Test fun picksNearestMosqueWithItsOwnTimetable() {
+  val near = NearbyMosque("osm_1", "Corner Masjid", 0.0, 0.0, distanceKm = 0.3, source = "osm")
+  val mawaqit = NearbyMosque("mawaqit_a", "Masjid Al-Noor", 0.0, 0.0, mawaqitSlug = "al-noor", distanceKm = 1.2, source = "mawaqit")
+  val central = NearbyMosque("central_x", "Central Mosque", 0.0, 0.0, distanceKm = 0.8, source = "uk-central")
+  ok("Skips mosques without a timetable, picks closest with one",
+     NearbyMosqueParsers.nearestWithTimetable(listOf(near, mawaqit, central))?.id == "central_x")
+  ok("None within range -> null", NearbyMosqueParsers.nearestWithTimetable(listOf(near, mawaqit.copy(distanceKm = 50.0))) == null)
+ }
 }

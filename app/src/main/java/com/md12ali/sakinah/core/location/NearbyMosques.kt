@@ -21,6 +21,9 @@ data class NearbyMosque(
 ) {
     val hasTimetable: Boolean get() = mawaqitSlug != null || website != null
 
+    /** The app can show this mosque's OWN published times (Mawaqit, or a curated UK central mosque). */
+    val publishesTimetable: Boolean get() = mawaqitSlug != null || source == "uk-central"
+
     /** Compact one-line encoding for settings storage. */
     fun encode(): String = listOf(id, name, latitude, longitude, address.orEmpty(), website.orEmpty(), mawaqitSlug.orEmpty(), source)
         .joinToString("\u001F") { it.toString().replace("\u001F", " ").replace("\n", " ") }
@@ -120,6 +123,13 @@ object NearbyMosqueParsers {
         }
         return out.sortedBy { it.distanceKm }
     }
+
+    /**
+     * The closest mosque whose own timetable is available in the app, within [maxKm].
+     * Null when none is near – the screen then just lists the mosques found.
+     */
+    fun nearestWithTimetable(list: List<NearbyMosque>, maxKm: Double = 30.0): NearbyMosque? =
+        list.sortedBy { it.distanceKm }.firstOrNull { it.publishesTimetable && it.distanceKm <= maxKm }
 
     /** Overpass QL for mosques around a point. */
     fun overpassQuery(lat: Double, lon: Double, radiusM: Int): String =

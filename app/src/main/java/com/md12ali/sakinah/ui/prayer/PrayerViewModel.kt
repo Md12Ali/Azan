@@ -64,7 +64,11 @@ class PrayerViewModel(app: Application) : AndroidViewModel(app) {
         /** GPS accuracy of the search position in metres (null = not from a fresh GPS fix). */
         val accuracyM: Int? = null,
         val latitude: Double? = null,
-        val longitude: Double? = null
+        val longitude: Double? = null,
+        /** Closest mosque whose own timetable the app has, and its times for today. */
+        val nearest: NearbyMosque? = null,
+        val nearestDay: PrayerDay? = null,
+        val nearestLoading: Boolean = false
     )
 
     private val _nearby = MutableStateFlow(NearbyUi())
@@ -209,6 +213,23 @@ class PrayerViewModel(app: Application) : AndroidViewModel(app) {
                 accuracyM = loc?.takeIf { l -> l.hasAccuracy() }?.accuracy?.toInt(),
                 error = if (list.isEmpty()) "No mosques found nearby – check your internet connection and try again." else null)
         }
+        loadNearest(list)
+    }
+
+    /** Picks the nearest mosque with its own timetable and loads today's times so people can see them at a glance. */
+    private suspend fun loadNearest(list: List<NearbyMosque>) {
+        val m = com.md12ali.sakinah.core.location.NearbyMosqueParsers.nearestWithTimetable(list)
+        if (m == null) { _nearby.update { it.copy(nearest = null, nearestDay = null, nearestLoading = false) }; return }
+        if (_nearby.value.nearest?.id == m.id && _nearby.value.nearestDay != null) return
+        _nearby.update { it.copy(nearest = m, nearestDay = null, nearestLoading = true) }
+        val profile = c.nearby.toProfile(m, c.settings.current().gpsCountryCode)
+        var day = runCatching { c.prayerRepository.mosqueDay(profile) }.getOrNull()
+        if (day == null && m.todayTimes.isNotEmpty()) {
+            // Mawaqit calendar couldn't be read – fall back to today's times from the search result.
+            runCatching { c.nearby.saveTodayFromSearch(m) }
+            day = runCatching { c.prayerRepository.mosqueDay(profile) }.getOrNull()
+        }
+        _nearby.update { if (it.nearest?.id == m.id) it.copy(nearestDay = day, nearestLoading = false) else it }
     }
 
     /** Follow a found mosque: its own timetable if it publishes one, otherwise calculated for its location. */

@@ -113,6 +113,22 @@ class PrayerRepository(
         return calc to place
     }
 
+    /**
+     * Today's times for ANY mosque (used by "Nearest mosque" on the Mosques tab) without changing
+     * which mosque the Azan follows. Uses the cache, downloads the mosque's timetable if needed,
+     * and returns null when the mosque's own times can't be found.
+     */
+    suspend fun mosqueDay(mosque: MosqueProfile, date: LocalDate = LocalDate.now(zone)): PrayerDay? {
+        dao.day(mosque.id, date.toString())?.let { return it.toPrayerDay(date, mosque) }
+        if (mosque.sources.isEmpty()) return null
+        val s = settingsRepo.current()
+        val worked = runCatching {
+            fetcher.fetch(mosque, s.mosqueSources[mosque.id], date, hanafiAsr = s.effectiveMadhab == com.md12ali.sakinah.core.prayer.Madhab.HANAFI)
+        }.getOrNull() ?: return null
+        if (worked != s.mosqueSources[mosque.id]) settingsRepo.setMosqueSource(mosque.id, worked)
+        return dao.day(mosque.id, date.toString())?.toPrayerDay(date, mosque)
+    }
+
     private fun TimetableDayEntity.toPrayerDay(date: LocalDate, mosque: MosqueProfile): PrayerDay {
         fun t(v: String?) = v?.let { date.atTime(LocalTime.parse(it)).atZone(zone) }
         val begins = buildMap {
