@@ -117,7 +117,7 @@ class AdhanPlaybackService : Service() {
         }
         mp.setAudioAttributes(attrs)
         mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
-        mp.setVolume(0.15f, 0.15f)
+        mp.setVolume(0.08f, 0.08f)
         mp.setOnPreparedListener { it.start(); fadeIn(it, targetVolume) }
         mp.setOnCompletionListener { stopAll() }
         mp.setOnErrorListener { _, what, extra ->
@@ -134,10 +134,17 @@ class AdhanPlaybackService : Service() {
         handler.postDelayed({ stopAll() }, 8 * 60_000L) // safety net
     }
 
-    private fun fadeIn(mp: MediaPlayer, target: Float, steps: Int = 20, totalMs: Long = 4_000) {
+    /** Slow, smooth swell (ease-in-out over 8 s) so the Azan rises gently instead of starting loud. */
+    private fun fadeIn(mp: MediaPlayer, target: Float, steps: Int = 40, totalMs: Long = 8_000) {
+        val start = 0.08f
         for (i in 1..steps) {
             handler.postDelayed({
-                runCatching { val v = 0.15f + (target - 0.15f) * i / steps; mp.setVolume(v, v) }
+                runCatching {
+                    val x = i.toFloat() / steps
+                    val eased = x * x * (3 - 2 * x)          // smoothstep
+                    val v = start + (target - start) * eased
+                    mp.setVolume(v, v)
+                }
             }, totalMs * i / steps)
         }
     }
